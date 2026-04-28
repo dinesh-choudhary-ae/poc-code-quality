@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:flowable="http://flowable.org/bpmn"
+             targetNamespace="Examples">
+
+    <process id="filingProcess" name="Filing Process" isExecutable="true">
+
+        <!-- START -->
+        <startEvent id="start"/>
+        <sequenceFlow id="flow1" sourceRef="start" targetRef="upload"/>
+
+        <!-- STEP 1 -->
+        <serviceTask id="upload"
+                     flowable:async="true"
+                     flowable:failedJobRetryTimeCycle="R3/PT10S"
+                     flowable:delegateExpression="${fileUploadService}"/>
+        <sequenceFlow id="flow2" sourceRef="upload" targetRef="read"/>
+
+        <!-- STEP 2 -->
+        <serviceTask id="read"
+                     flowable:async="true"
+                     flowable:failedJobRetryTimeCycle="R3/PT10S"
+                     flowable:delegateExpression="${readFileService}"/>
+        <sequenceFlow id="flow3" sourceRef="read" targetRef="parse"/>
+
+        <!-- STEP 3 -->
+        <serviceTask id="parse"
+                     flowable:async="true"
+                     flowable:failedJobRetryTimeCycle="R3/PT10S"
+                     flowable:delegateExpression="${parseService}"/>
+        <sequenceFlow id="flow4" sourceRef="parse" targetRef="validate"/>
+
+        <!-- STEP 4 -->
+        <serviceTask id="validate"
+                     flowable:async="true"
+                     flowable:failedJobRetryTimeCycle="R3/PT10S"
+                     flowable:delegateExpression="${validationService}"/>
+        <sequenceFlow id="flow5" sourceRef="validate" targetRef="gateway"/>
+
+        <!-- GATEWAY -->
+        <exclusiveGateway id="gateway" name="Valid?" default="flow6"/>
+
+        <!-- INVALID -->
+        <sequenceFlow id="flow6" sourceRef="gateway" targetRef="end">
+        </sequenceFlow>
+
+        <!-- VALID -->
+        <sequenceFlow id="flow7" sourceRef="gateway" targetRef="parallelStart">
+            <conditionExpression xsi:type="tFormalExpression">
+                ${isValid == true}
+            </conditionExpression>
+        </sequenceFlow>
+
+        <!-- END: Validation Failed -->
+        <endEvent id="endInvalid" name="Validation Failed"/>
+
+        <!-- PARALLEL START -->
+       <!-- AML and Duplicate run AT THE SAME TIME       -->
+        <!-- Both are async = truly parallel in DB-->
+        <parallelGateway id="parallelStart"/>
+
+        <sequenceFlow id="flow8" sourceRef="parallelStart" targetRef="aml"/>
+        <sequenceFlow id="flow9" sourceRef="parallelStart" targetRef="duplicate"/>
+
+        <!-- AML -->
+        <serviceTask id="aml"
+                     flowable:async="true"
+                     flowable:failedJobRetryTimeCycle="R3/PT10S"
+                     flowable:delegateExpression="${amlService}"/>
+        <sequenceFlow id="flow10" sourceRef="aml" targetRef="parallelJoin"/>
+
+        <!-- DUP -->
+        <serviceTask id="duplicate"
+                     flowable:async="true"
+                     flowable:failedJobRetryTimeCycle="R3/PT10S"
+                     flowable:delegateExpression="${duplicateCheckService}"/>
+        <sequenceFlow id="flow11" sourceRef="duplicate" targetRef="parallelJoin"/>
+
+        <!-- ════════════════════════════════════════════ -->
+        <!-- PARALLEL GATEWAY JOIN                        -->
+        <!-- WAITS for ALL incoming flows to complete    -->
+        <!-- Will NOT proceed until BOTH aml AND         -->
+        <!-- duplicate finish                            -->
+        <!-- ════════════════════════════════════════════ -->
+        <parallelGateway id="parallelJoin"/>
+        <sequenceFlow id="flow12" sourceRef="parallelJoin" targetRef="checker"/>
+
+        <!-- ════════════════════════════════════════════ -->
+        <!-- CHECKER APPROVAL (Human Task)                -->
+        <!-- flowable:candidateGroups = who can claim    -->
+        <!-- Process WAITS here — state saved in DB      -->
+        <!-- Even after server crash, task still here    -->
+        <!-- ════════════════════════════════════════════ -->
+        <userTask id="checker" name="Checker Approval"
+                  flowable:candidateGroups="checker-group"/>
+        <sequenceFlow id="flow13" sourceRef="checker" targetRef="checkerGateway"/>
+
+
+        <!-- ════════════════════════════════════════════ -->
+        <!-- Gateway after Checker -->
+        <!-- Without it: reject goes to regulator    -->
+        <!-- With it: reject ends the process          -->
+        <!-- ════════════════════════════════════════════ -->
+
+        <exclusiveGateway id="checkerGateway" />
+
+        <sequenceFlow id="flow_checker_approve"
+                      name="Approved"
+                      sourceRef="checkerGateway"
+                      targetRef="regulator">
+            <conditionExpression xsi:type="tFormalExpression">
+                ${decision == 'APPROVE'}
+            </conditionExpression>
+        </sequenceFlow>
+
+        <sequenceFlow id="flow_checker_reject"
+                      name="Rejected"
+                      sourceRef="checkerGateway"
+                      targetRef="endCheckerRejected"/>
+
+        <!-- END: Checker Rejected -->
+        <endEvent id="endCheckerRejected" name="Checker Rejected"/>
+
+        <!-- REGULATOR -->
+        <userTask id="regulator" name="Regulator Approval"
+                  flowable:candidateGroups="regulator-group"/>
+        <sequenceFlow id="flow14" sourceRef="regulator" targetRef="regulatorGateway"/>
+
+        <!--Gateway after Regulator -->
+        <exclusiveGateway id="regulatorGateway" name="Regulator Decision?" default="flow_regulator_reject"/>
+
+
+        <sequenceFlow id="flow_regulator_approve"
+                      name="Approved"
+                      sourceRef="regulatorGateway"
+                      targetRef="sarb">
+            <conditionExpression xsi:type="tFormalExpression">
+                ${decision == 'APPROVE'}
+            </conditionExpression>
+        </sequenceFlow>
+
+        <sequenceFlow id="flow_regulator_reject"
+                      name="Rejected"
+                      sourceRef="regulatorGateway"
+                      targetRef="endRegulatorRejected"/>
+
+        <!-- END: Regulator Rejected -->
+        <endEvent id="endRegulatorRejected" name="Regulator Rejected"/>
+
+        <!-- FINAL -->
+        <serviceTask id="sarb"
+                     flowable:async="true"
+                     flowable:failedJobRetryTimeCycle="R3/PT10S"
+                     flowable:delegateExpression="${sarbService}"/>
+        <sequenceFlow id="flow15" sourceRef="sarb" targetRef="end"/>
+
+        <!-- END: Completed -->
+        <endEvent id="end" name="Filing Completed"/>
+
+    </process>
+
+</definitions>
