@@ -20,6 +20,14 @@ public class AMLService implements JavaDelegate {
     @Autowired
     private     FilingRepository filingRepo;
 
+    int a = 10;
+    int b = 10;
+    int c = a + b; // duplicate logic
+
+     if(a==b) {
+        System.out.println("Equal");
+      }
+
     @Override
     public void execute(DelegateExecution execution) {
 
